@@ -36,6 +36,7 @@ interface PushOpts {
   production?: boolean;
   live?: boolean;
   file?: string;
+  enhance?: boolean;
 }
 
 const WATCH_TIMEOUT_MS = 30_000;
@@ -53,7 +54,7 @@ export function registerPush(program: Command): void {
     .option("--no-watch", "don't poll for playbook generation completion after upload")
     .option(
       "-f, --force",
-      "re-upload every annotated class regardless of gitSha — use after editing an agent's prompt to regenerate playbooks without faking a source change"
+      "re-upload every annotated class regardless of gitSha — e.g. to replace classes pushed before stubs with stubs; add --enhance to also re-run the Composer on them"
     )
     .option(
       "--production",
@@ -62,6 +63,10 @@ export function registerPush(program: Command): void {
     .option(
       "--live",
       "Deploy to sandbox, then automatically promote to production once the sandbox generation succeeds — test + ship in one command. (Production receives the runbook validated in sandbox via promote, never a fresh Composer run. On any sandbox failure, nothing is promoted.)"
+    )
+    .option(
+      "--enhance",
+      "Ask the Composer to enhance the pushed classes' comments. By default (without it) confiqure skips the Composer and serves the uploaded stubs — your classes with every comment kept and their method code replaced by //{code..} lines."
     )
     .option(
       "--file <path>",
@@ -233,6 +238,7 @@ export function registerPush(program: Command): void {
         gitRef: ref,
         headSha,
         fileShas,
+        enhance: opts.enhance === true,
       });
       const shaCount = manifest.files.filter((f) => f.sha !== "").length;
       console.log(chalk.dim(`Git SHAs computed for ${shaCount}/${manifest.files.length} files.`));
@@ -377,6 +383,8 @@ export function buildManifest(
     gitRef?: string;
     headSha?: string;
     fileShas?: Map<string, string>;
+    /** --enhance: ask for the Composer's comment enhancement. False (the default) omits the field. */
+    enhance?: boolean;
   } = {}
 ): Manifest {
   const changes = opts.changes ?? forceAllChanged(scan.annotated).changes;
@@ -411,6 +419,9 @@ export function buildManifest(
     files: uploadPathsOf(scan, changes).map((path) => ({ path, sha: opts.fileShas?.get(path) ?? "" })),
     toolFiles: toolFiles.length > 0 ? toolFiles : undefined,
     toolClasses: toolClasses.length > 0 ? toolClasses : undefined,
+    // Row 14954 (the Founder, 21 Oct): sent only when asked. A missing field means false, and an
+    // engine that predates the field would reject an unknown property, so a plain push omits it.
+    ...(opts.enhance === true ? { enhance: true } : {}),
   };
 }
 

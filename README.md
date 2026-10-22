@@ -16,7 +16,7 @@ npx @confiqure/cli <command>
 confiqure login       # paste an API key from https://confiqure.ai/dashboard
 confiqure init        # scaffold confiqure.config.json in the project root
 confiqure diff        # preview which classes will be added / changed / deleted
-confiqure push        # upload the changeset; backend generates the chat playbook
+confiqure push        # upload the changeset (as stubs; --enhance adds the Composer's pass)
 confiqure status      # check the most recent push result
 ```
 
@@ -38,7 +38,7 @@ Operations are POST only. An operation's URL comes from Spring: the class `@Requ
 
 `confiqure push` parses each class with tree-sitter, walks the field-type graph, and ships every file transitively reachable from it — for an object its field types, for a tool class the input and return DTOs of its operations. Nested classes (e.g. `EmailPreferences` referenced from `NotificationPreferences`) come along automatically without an annotation of their own. Objects and tool classes are both diffed by path and content, so only what changed is uploaded.
 
-**Pushed classes are stubs.** Java files are uploaded with every comment kept and the code inside method, constructor and initializer bodies replaced by one `//{code..}` line per run of code between comments. Declarations, signatures, annotations, Javadoc, fields and their initialisers are uploaded as written. The scan, the lint and each file's git sha in the manifest are still computed from the full source on disk. Other languages are uploaded as written for now.
+**Pushed classes are stubs.** Java files are uploaded with every comment kept and the code inside method, constructor and initializer bodies replaced by one `//{code..}` line per run of code between comments. Declarations, signatures, annotations, Javadoc, fields and their initialisers are uploaded as written. The scan, the lint and each file's git sha in the manifest are still computed from the full source on disk. Other languages are uploaded as written for now. By default confiqure serves these stubs as they are and skips the Composer; `confiqure push --enhance` asks the Composer to enhance the comments.
 
 Since CLI 1.1 (annotation 3.1.0), `@Confiqure.ValidatedBy` / `@Confiqure.VerifiedBy` name a host check: a `@Confiqure.Tool` class implementing `ConfiqureValidator` / `ConfiqureVerifier`, whose `validate` / `verify` the engine calls before a value is set. The push stops, naming the file and line, when that call could not be made: the value is not a class literal, the class is not a tool class in the push, two tool classes share its name, its `@Confiqure.Tool(name)` differs from its class name, or the method is missing, `@Confiqure.Browser` or `@Confiqure.Async`. The checks themselves take effect with the next engine deploy; until then the engine skips them.
 

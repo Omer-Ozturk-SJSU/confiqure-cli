@@ -198,6 +198,11 @@ export interface Manifest {
   toolFiles?: ManifestFileEntry[];
   /** The tool classes this push ships (annotation 3.0; replaces the per-method `tools`). */
   toolClasses?: ManifestToolClass[];
+  /**
+   * `confiqure push --enhance`: run the Composer's comment enhancement. Absent means false: confiqure
+   * skips the Composer and serves the uploaded stubs. Sent only when true.
+   */
+  enhance?: true;
 }
 
 export class ApiError extends Error {

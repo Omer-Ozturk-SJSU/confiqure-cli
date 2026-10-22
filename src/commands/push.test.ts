@@ -160,3 +160,24 @@ describe("uploadContents (row 14954 — pushed classes carry stubs)", () => {
     expect(manifest.toolClasses![0].operations[0]).toMatchObject({ name: "byTitle", path: "/api/confiqure/listings/by-title" });
   });
 });
+
+describe("buildManifest — enhance (row 14954, the Founder: defaults false)", () => {
+  it("a plain push omits enhance entirely (missing means false, and an older engine never sees an unknown field)", async () => {
+    const manifest = buildManifest(await scanFixture("fixtures/three-zero"));
+    expect("enhance" in manifest).toBe(false);
+    expect(JSON.stringify(manifest)).not.toContain("enhance");
+  });
+
+  it("--enhance sends enhance: true", async () => {
+    const manifest = buildManifest(await scanFixture("fixtures/three-zero"), { enhance: true });
+    expect(JSON.parse(JSON.stringify(manifest)).enhance).toBe(true);
+  });
+
+  it("enhance changes nothing else: same changes, files, shas and tool classes", async () => {
+    const scan = await scanFixture("fixtures/three-zero");
+    const plain = JSON.parse(JSON.stringify(buildManifest(scan)));
+    const enhanced = JSON.parse(JSON.stringify(buildManifest(scan, { enhance: true })));
+    delete enhanced.enhance;
+    expect(enhanced).toEqual(plain);
+  });
+});
