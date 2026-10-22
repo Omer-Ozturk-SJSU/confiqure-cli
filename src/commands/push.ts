@@ -19,6 +19,7 @@ import {
   ApiError,
 } from "../api.js";
 import { scanGuides, planGuideSync } from "../guides.js";
+import { stubJavaSources } from "../stub.js";
 import {
   gitDirtyInScanPaths,
   gitHashObject,
@@ -236,11 +237,7 @@ export function registerPush(program: Command): void {
       const shaCount = manifest.files.filter((f) => f.sha !== "").length;
       console.log(chalk.dim(`Git SHAs computed for ${shaCount}/${manifest.files.length} files.`));
 
-      const uploadFiles = new Map<string, string>();
-      for (const f of manifest.files) {
-        const content = scan.allFiles.get(f.path);
-        if (content != null) uploadFiles.set(f.path, content);
-      }
+      const uploadFiles = await uploadContents(scan, manifest);
       const result = await postUpload(creds, manifest, uploadFiles, targetWorkspaceKey, opts.force === true);
       console.log();
       console.log(
@@ -335,6 +332,21 @@ export function registerPush(program: Command): void {
           chalk.cyan(`confiqure push --production`)
       );
     });
+}
+
+/**
+ * The bytes one push uploads, by manifest path: each file's source with its Java method bodies stubbed
+ * (row 14954 — every comment kept, each code run between comments one //{code..} line; see stub.ts).
+ * The manifest itself (paths, git-blob shas, changes, tool classes) is built from the FULL source and is
+ * not touched here, so registry diffs and gitVersion provenance are unchanged.
+ */
+export async function uploadContents(scan: ScanResult, manifest: Manifest): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (const f of manifest.files) {
+    const content = scan.allFiles.get(f.path);
+    if (content != null) files.set(f.path, content);
+  }
+  return stubJavaSources(files);
 }
 
 /**

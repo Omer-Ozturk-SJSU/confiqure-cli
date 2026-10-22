@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { fileURLToPath } from "node:url";
-import { scopeToFile, buildManifest } from "./push.js";
+import { scopeToFile, buildManifest, uploadContents } from "./push.js";
+import { CODE_LINE } from "../stub.js";
 import { scanProject } from "../scan.js";
 import { loadConfig } from "../config.js";
 import type { ScanResult, DiscoveredClass } from "../scan.js";
@@ -131,5 +132,31 @@ describe("buildManifest 1.0.1 — two SalesSummary classes in different packages
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("uploadContents (row 14954 — pushed classes carry stubs)", () => {
+  it("uploads every manifest file with method bodies stubbed, while the manifest keeps the full-source shas", async () => {
+    const scan = await scanFixture("fixtures/three-zero");
+    const fileShas = new Map([...scan.allFiles.keys()].map((p) => [p, "sha-of-full-" + p]));
+    const manifest = buildManifest(scan, { fileShas });
+    const upload = await uploadContents(scan, manifest);
+
+    expect([...upload.keys()].sort()).toEqual(manifest.files.map((f) => f.path).sort());
+    const tool = upload.get("src/ListingsTool.java")!;
+    expect(tool).toContain("/** FLOW: find the listing by title, then open it. */");
+    expect(tool).toContain("/** Listings whose title contains the words. */");
+    expect(tool).toContain('@PostMapping("/by-title")');
+    expect(tool).toContain(CODE_LINE);
+    expect(tool).not.toContain("return null;");
+    // a DTO with fields only is uploaded byte-identical
+    expect(upload.get("src/TitleQuery.java")).toBe(scan.allFiles.get("src/TitleQuery.java"));
+    // a nested file (shipped for the tool's signature) is stubbed the same way when it has bodies
+    expect(upload.get("src/Listing.java")).toContain(CODE_LINE);
+    expect(upload.get("src/Listing.java")).toContain("/** The listing's display title. */");
+    expect(upload.get("src/Listing.java")).not.toContain("return title;");
+    // the manifest still describes the full source
+    expect(manifest.files.find((f) => f.path === "src/ListingsTool.java")!.sha).toBe("sha-of-full-src/ListingsTool.java");
+    expect(manifest.toolClasses![0].operations[0]).toMatchObject({ name: "byTitle", path: "/api/confiqure/listings/by-title" });
   });
 });

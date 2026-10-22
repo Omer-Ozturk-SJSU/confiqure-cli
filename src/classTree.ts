@@ -19,7 +19,7 @@ import Parser from "web-tree-sitter";
 
 const require = createRequire(import.meta.url);
 
-type SyntaxNode = Parser.SyntaxNode;
+export type SyntaxNode = Parser.SyntaxNode;
 
 function resolveGrammarWasm(grammarFile: string): string {
   const pkgJson = require.resolve("tree-sitter-wasms/package.json");
@@ -29,7 +29,7 @@ function resolveGrammarWasm(grammarFile: string): string {
 let parserReady: Promise<void> | null = null;
 let javaLanguage: Parser.Language | null = null;
 
-async function ensureJavaParser(): Promise<Parser> {
+export async function ensureJavaParser(): Promise<Parser> {
   if (!parserReady) {
     parserReady = Parser.init();
   }
