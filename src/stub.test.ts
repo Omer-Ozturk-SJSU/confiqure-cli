@@ -103,13 +103,45 @@ public class ListingsTool {
 }`);
   });
 
-  it("leaves field initialisers (lambdas, anonymous classes), enum constant bodies and bodyless members as written", async () => {
+  it("clips methods inside anonymous classes and enum constant bodies, keeping the field, the constant and lambdas (CPMA 133939)", async () => {
     const src = `public abstract class A {
     private final Comparator<String> byLen = new Comparator<>() {
-        public int compare(String x, String y) { return x.length() - y.length(); }
+        /** Shorter first. */
+        public int compare(String x, String y) {
+            // by length only
+            return x.length() - y.length();
+        }
     };
     private final Runnable r = () -> { doIt(); };
-    enum Kind { ONE { int v() { return 1; } }, TWO }
+    enum Kind {
+        ONE {
+            int v() { return 1; }
+        },
+        TWO
+    }
+}`;
+    expect(await stub(src)).toBe(`public abstract class A {
+    private final Comparator<String> byLen = new Comparator<>() {
+        /** Shorter first. */
+        public int compare(String x, String y) {
+            // by length only
+            ${CODE_LINE}
+        }
+    };
+    private final Runnable r = () -> { doIt(); };
+    enum Kind {
+        ONE {
+            int v() {
+                ${CODE_LINE}
+            }
+        },
+        TWO
+    }
+}`);
+  });
+
+  it("leaves bodyless members as written", async () => {
+    const src = `public abstract class A {
     public abstract int size();
     interface Port { String name(); }
     @interface Marker { String value() default ""; }

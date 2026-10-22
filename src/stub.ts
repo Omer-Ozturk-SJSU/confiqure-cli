@@ -3,12 +3,13 @@ import { ensureJavaParser, SyntaxNode } from "./classTree.js";
 /**
  * Upload stubs (row 14954, the Founder, 21 Oct): "the pushed classes do not carry full class codes but
  * stubs". Every pushed Java file keeps all of its comments; inside each clipped body, each run of code
- * between comments becomes one {@link CODE_LINE}. Clipped bodies (CPMA 133901): the methods,
- * constructors and compact record constructors of the class and its nested types (enums, records,
- * interface default methods included), and its static and instance initializer blocks. Everything
- * else is byte-identical: package, imports, annotations, Javadoc, signatures, fields and their
- * initialisers (a lambda or an anonymous class there included), enum constants and their bodies,
- * nested types and their order.
+ * between comments becomes one {@link CODE_LINE}. Clipped bodies (CPMA 133901, 133939): every method
+ * body, wherever the method is declared (the class and its nested types, enums, records, interface
+ * default methods, anonymous classes, enum constant bodies); the constructors and compact record
+ * constructors of the class and its named nested types; and their static and instance initializer
+ * blocks. Everything else is byte-identical: package, imports, annotations, Javadoc, signatures,
+ * fields and their initialisers (apart from the method bodies of an anonymous class there), lambdas,
+ * enum constants, nested types and their order.
  *
  * A body the parser marks as broken (a syntax error inside it) is uploaded as written; every other
  * body of the same file is still clipped. The same input always gives the same text.
@@ -52,7 +53,7 @@ function stubSource(root: SyntaxNode, source: string): string {
   for (const n of root.descendantsOfType(CLIPPED)) {
     if (!n) continue;
     const body = clippedBody(n);
-    if (body && !body.hasError && isMember(n)) bodies.push(body);
+    if (body && !body.hasError && (n.type === "method_declaration" ? isAnyTypeMethod(n) : isMember(n))) bodies.push(body);
   }
   bodies.sort((a, b) => a.startIndex - b.startIndex);
   const outer = bodies.filter((b, i) => !bodies.slice(0, i).some((o) => b.startIndex >= o.startIndex && b.endIndex <= o.endIndex));
@@ -72,6 +73,15 @@ function clippedBody(n: SyntaxNode): SyntaxNode | null {
   if (n.type === "block") return n.parent?.type === "class_body" ? n : null; // instance initializer
   if (n.type === "static_initializer") return n.namedChildren.find((c) => c?.type === "block") ?? null;
   return n.childForFieldName("body");
+}
+
+/**
+ * A method declared in any type body: a named type, an anonymous class (wherever it sits, a field
+ * initialiser included) or an enum constant's body (CPMA 133939). Only the method's own body is clipped;
+ * the field or constant that holds the anonymous class, and any lambda, stay as written.
+ */
+function isAnyTypeMethod(m: SyntaxNode): boolean {
+  return !!m.parent && BODY_TYPES.has(m.parent.type);
 }
 
 /** A member declared directly in a named type that is itself only nested in types (not in a block or an expression). */
