@@ -66,6 +66,10 @@ export interface ParsedField {
 export interface ParsedDecl {
   kind: DeclKind;
   name: string;
+  /** Enclosing named types, outermost-first; empty for a top-level declaration. */
+  enclosingTypes: string[];
+  /** Named member types declared directly inside this type (method-local/anonymous types excluded). */
+  nestedDeclarations: ParsedDecl[];
   /** True when the type carries a 3.0 object annotation (`objectKind != null`) — an object root. */
   hasConfiqureAnnotation: boolean;
   /** The 3.0 object annotation on the type (`@Confiqure.Setting`, `.List`, `.User.Setting`, `.User.List`, `.Facts`), else null. */
@@ -97,8 +101,7 @@ export interface ParsedDecl {
 /**
  * Every enum declaration in a file, INCLUDING nested ones — flattened with the chain of enclosing
  * type names so a consumer can reason about Java scoping (an inner enum shadows a same-named
- * top-level twin). Separate from {@link ParsedDecl} (which holds only top-level types) so the
- * reachability walk is untouched. Powers the push-time lint for same-name/divergent enums.
+ * top-level twin). Powers the push-time lint for same-name/divergent enums.
  */
 export interface EnumDecl {
   name: string;
@@ -648,7 +651,7 @@ function extractPackageName(node: SyntaxNode): string | null {
   return null;
 }
 
-function extractDeclaration(node: SyntaxNode, imports: string[] = []): ParsedDecl | null {
+function extractDeclaration(node: SyntaxNode, imports: string[] = [], enclosingTypes: string[] = []): ParsedDecl | null {
   const kind: DeclKind =
     node.type === "class_declaration"
       ? "class"
@@ -671,7 +674,7 @@ function extractDeclaration(node: SyntaxNode, imports: string[] = []): ParsedDec
   const body = node.childForFieldName("body");
   const fields: ParsedField[] = [];
   const enumConstants: string[] = [];
-  if (body && (kind === "class" || kind === "record")) {
+  if (body && kind !== "interface") {
     let pendingDoc: string | null = null;
     for (const child of body.namedChildren) {
       if (!child) continue;
@@ -712,10 +715,50 @@ function extractDeclaration(node: SyntaxNode, imports: string[] = []): ParsedDec
     enumConstants.push(...extractEnumConstants(body));
   }
 
+  const nestedDeclarations = body
+    ? extractNestedDeclarations(body, imports, [...enclosingTypes, name])
+    : [];
+
   const identityField = fields.find((f) => f.identity)?.name ?? null;
   const objectEnd = objectAnn && objectKind !== "FACTS" ? annotationStringArg(objectAnn.node, "end") : null;
   const objectCallback = objectKind === "FACTS" ? annotationStringArg(objectAnn!.node, "callback") : null;
-  return { kind, name, hasConfiqureAnnotation, objectKind, objectEnd, objectCallback, identityField, fields, superTypes, superclassName, enumConstants };
+  return {
+    kind,
+    name,
+    enclosingTypes,
+    nestedDeclarations,
+    hasConfiqureAnnotation,
+    objectKind,
+    objectEnd,
+    objectCallback,
+    identityField,
+    fields,
+    superTypes,
+    superclassName,
+    enumConstants,
+  };
+}
+
+/**
+ * Named member declarations only. Enum members sit under `enum_body_declarations`; recurse through
+ * that grammar container, but never through methods, initializers, fields or anonymous classes.
+ */
+function extractNestedDeclarations(
+  body: SyntaxNode,
+  imports: string[],
+  enclosingTypes: string[],
+): ParsedDecl[] {
+  const nested: ParsedDecl[] = [];
+  for (const child of body.namedChildren) {
+    if (!child) continue;
+    if (isTypeDeclaration(child.type)) {
+      const declaration = extractDeclaration(child, imports, enclosingTypes);
+      if (declaration) nested.push(declaration);
+    } else if (child.type === "enum_body_declarations") {
+      nested.push(...extractNestedDeclarations(child, imports, enclosingTypes));
+    }
+  }
+  return nested;
 }
 
 /**
@@ -885,20 +928,29 @@ interface TypeIndex {
   byFqcn: Map<string, TypeEntry[]>;
   /** Simple name → EVERY type with that name (never first-wins). */
   bySimple: Map<string, TypeEntry[]>;
+  /** Source path → every top-level and named nested declaration in that file. */
+  byFile: Map<string, TypeEntry[]>;
 }
 
 function buildTypeIndex(parsed: ParsedFile[]): TypeIndex {
   const byFqcn = new Map<string, TypeEntry[]>();
   const bySimple = new Map<string, TypeEntry[]>();
+  const byFile = new Map<string, TypeEntry[]>();
   for (const file of parsed) {
-    for (const decl of file.declarations) {
+    for (const decl of flattenDeclarations(file.declarations)) {
       const entry = { file, decl };
-      const fqcn = file.packageName ? `${file.packageName}.${decl.name}` : decl.name;
+      const typePath = [...decl.enclosingTypes, decl.name].join(".");
+      const fqcn = file.packageName ? `${file.packageName}.${typePath}` : typePath;
       byFqcn.set(fqcn, [...(byFqcn.get(fqcn) ?? []), entry]);
       bySimple.set(decl.name, [...(bySimple.get(decl.name) ?? []), entry]);
+      byFile.set(file.filePath, [...(byFile.get(file.filePath) ?? []), entry]);
     }
   }
-  return { byFqcn, bySimple };
+  return { byFqcn, bySimple, byFile };
+}
+
+function flattenDeclarations(declarations: ParsedDecl[]): ParsedDecl[] {
+  return declarations.flatMap((decl) => [decl, ...flattenDeclarations(decl.nestedDeclarations)]);
 }
 
 /** The longest dotted prefix of `name` that is a project type (`a.b.Outer.Inner` → `a.b.Outer`). */
@@ -919,16 +971,45 @@ function byQualifiedPrefix(index: TypeIndex, name: string): TypeEntry[] {
  * package, unresolved wildcard) ships EVERY project type of that simple name — over-shipping a DTO
  * costs bytes; dropping one made the engine check replies against the wrong class.
  */
-function resolveType(index: TypeIndex, ref: string, from: ParsedFile): TypeEntry[] {
+function resolveType(index: TypeIndex, ref: string, from: ParsedFile, fromDecl?: ParsedDecl): TypeEntry[] {
   let simple = ref;
   if (ref.includes(".")) {
     const qualified = byQualifiedPrefix(index, ref);
     if (qualified.length > 0) return qualified;
-    simple = ref.split(".")[0]; // `Outer.Inner` → resolve `Outer`
+    const ownQualified = (index.byFile.get(from.filePath) ?? []).filter((entry) => {
+      const path = [...entry.decl.enclosingTypes, entry.decl.name].join(".");
+      return path === ref || path.endsWith(`.${ref}`);
+    });
+    if (ownQualified.length > 0) return ownQualified;
+    const [outer, ...nested] = ref.split(".");
+    for (const imp of from.imports) {
+      if (imp.endsWith(".*")) continue;
+      if (imp === outer || imp.endsWith(`.${outer}`)) {
+        const imported = byQualifiedPrefix(index, nested.length > 0 ? `${imp}.${nested.join(".")}` : imp);
+        if (imported.length > 0) return imported;
+      }
+    }
+    const samePackageQualified = byQualifiedPrefix(index, from.packageName ? `${from.packageName}.${ref}` : ref);
+    if (samePackageQualified.length > 0) return samePackageQualified;
+    const onDemandQualified = from.imports
+      .filter((i) => i.endsWith(".*"))
+      .flatMap((i) => byQualifiedPrefix(index, `${i.slice(0, -2)}.${ref}`));
+    if (onDemandQualified.length > 0) return onDemandQualified;
+    simple = outer; // unresolved `Outer.Inner` → preserve the former outer-type fallback
   }
   if (from.typeNames.includes(simple)) {
-    const own = from.declarations.find((d) => d.name === simple) ?? from.declarations[0];
-    return own ? [{ file: from, decl: own }] : [];
+    const own = (index.byFile.get(from.filePath) ?? []).filter((entry) => entry.decl.name === simple);
+    if (own.length > 0 && fromDecl) {
+      const scope = [...fromDecl.enclosingTypes, fromDecl.name];
+      const visible = own.filter((entry) =>
+        entry.decl.enclosingTypes.every((part, i) => scope[i] === part)
+      );
+      if (visible.length > 0) {
+        const deepest = Math.max(...visible.map((entry) => entry.decl.enclosingTypes.length));
+        return visible.filter((entry) => entry.decl.enclosingTypes.length === deepest);
+      }
+    }
+    if (own.length > 0) return own;
   }
   for (const imp of from.imports) {
     if (imp.endsWith(".*")) continue;
@@ -952,18 +1033,21 @@ function resolveType(index: TypeIndex, ref: string, from: ParsedFile): TypeEntry
  */
 function walkTypes(index: TypeIndex, start: TypeEntry[], reachable: Set<string>, visitedClasses: string[]): void {
   const stack = [...start];
+  const visitedDeclarations = new Set<string>();
   while (stack.length > 0) {
     const { file, decl } = stack.pop()!;
-    if (reachable.has(file.filePath)) continue;
+    const declarationKey = `${file.filePath}#${[...decl.enclosingTypes, decl.name].join(".")}`;
+    if (visitedDeclarations.has(declarationKey)) continue;
+    visitedDeclarations.add(declarationKey);
     reachable.add(file.filePath);
-    visitedClasses.push(decl.name);
+    visitedClasses.push([...decl.enclosingTypes, decl.name].join("."));
     // Ancestors first (#140): a subclass inherits the base's fields, so the base source AND its
     // referenced types must ship. Walked for every kind (interfaces extend interfaces; records implement).
     const refs = [...decl.superTypes];
-    if (decl.kind === "class" || decl.kind === "record") {
+    if (decl.kind === "class" || decl.kind === "record" || decl.kind === "enum") {
       for (const field of decl.fields) refs.push(...field.typeNames);
     }
-    for (const ref of refs) stack.push(...resolveType(index, ref, file));
+    for (const ref of refs) stack.push(...resolveType(index, ref, file, decl));
   }
 }
 

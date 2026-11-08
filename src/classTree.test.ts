@@ -174,6 +174,72 @@ describe("collectToolReachableFiles — tool-class DTOs ship with their ancestor
     const reach = collectToolReachableFiles(parsed, toolClasses);
     expect([...reach].sort()).toEqual(["BaseReq.java", "CreateReq.java", "Payload.java", "Result.java"]);
   });
+
+  it("follows an external enum referenced only by a named nested result row", async () => {
+    const files = {
+      "Tool.java": `@ai.confiqure.Confiqure.Tool public class Tool {
+        @PostMapping("/read") public ResponseEntity<Result> read() { return null; }
+      }`,
+      "Result.java": `import java.util.List;
+        public class Result {
+          private List<Row> rows;
+          public static class Row { private Status status; }
+        }`,
+      "Status.java": `public enum Status { OPEN, CLOSED }`,
+      "Unused.java": `public enum Unused { NO }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual(["Result.java", "Status.java"]);
+  });
+
+  it("resolves a qualified Outer.Inner signature and walks the nested declaration's ancestor and generic fields", async () => {
+    const files = {
+      "tools/Tool.java": `package tools;
+        import dto.Envelope;
+        @ai.confiqure.Confiqure.Tool public class Tool {
+          @PostMapping("/read") public Envelope.Row read() { return null; }
+        }`,
+      "dto/Envelope.java": `package dto;
+        import java.util.List;
+        public class Envelope {
+          public static class Row extends BaseRow { private List<State> states; }
+        }`,
+      "dto/BaseRow.java": `package dto; public class BaseRow { private Detail detail; }`,
+      "dto/Detail.java": `package dto; public class Detail { private String value; }`,
+      "dto/State.java": `package dto; public enum State { READY }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual([
+      "dto/BaseRow.java",
+      "dto/Detail.java",
+      "dto/Envelope.java",
+      "dto/State.java",
+    ]);
+  });
+
+  it("keeps same-named nested types scoped to their enclosing declaration", async () => {
+    const files = {
+      "Tool.java": `@ai.confiqure.Confiqure.Tool public class Tool {
+        @PostMapping("/read") public Result read() { return null; }
+      }`,
+      "Result.java": `public class Result {
+        private First.Row selected;
+        public static class First {
+          public static class Row { private Included status; }
+        }
+        public static class Second {
+          public static class Row { private Excluded status; }
+        }
+      }`,
+      "Included.java": `public enum Included { YES }`,
+      "Excluded.java": `public enum Excluded { NO }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual(["Included.java", "Result.java"]);
+  });
 });
 
 describe("buildClassTrees — 3.0 object roots", () => {
