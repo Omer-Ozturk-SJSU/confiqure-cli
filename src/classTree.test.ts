@@ -193,6 +193,36 @@ describe("collectToolReachableFiles — tool-class DTOs ship with their ancestor
     expect([...reach].sort()).toEqual(["Result.java", "Status.java"]);
   });
 
+  it("follows a field declared after a named nested enum's constants", async () => {
+    const files = {
+      "Tool.java": `@ai.confiqure.Confiqure.Tool public class Tool {
+        @PostMapping("/read") public Result read() { return null; }
+      }`,
+      "Result.java": `public class Result {
+        private State state;
+        public enum State {
+          OPEN;
+          /** The detail carried by this state. @confiqure */
+          private Detail detail;
+          void helper() { class Local { private Excluded value; } }
+          private Object ignored = new Object() { class AnonymousMember { private Excluded value; } };
+        }
+      }`,
+      "Detail.java": `public class Detail { private String value; }`,
+      "Excluded.java": `public class Excluded { private String value; }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual(["Detail.java", "Result.java"]);
+    const state = parsed.find((file) => file.filePath === "Result.java")!
+      .declarations[0].nestedDeclarations.find((declaration) => declaration.name === "State")!;
+    expect(state.fields.find((field) => field.name === "detail")).toMatchObject({
+      typeNames: ["Detail"],
+      doc: "/** The detail carried by this state. @confiqure */",
+      hasConfiqureTag: true,
+    });
+  });
+
   it("resolves a qualified Outer.Inner signature and walks the nested declaration's ancestor and generic fields", async () => {
     const files = {
       "tools/Tool.java": `package tools;

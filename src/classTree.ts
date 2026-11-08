@@ -676,7 +676,12 @@ function extractDeclaration(node: SyntaxNode, imports: string[] = [], enclosingT
   const enumConstants: string[] = [];
   if (body && kind !== "interface") {
     let pendingDoc: string | null = null;
-    for (const child of body.namedChildren) {
+    // tree-sitter-java puts an enum's fields (everything after the constants' semicolon) in an
+    // `enum_body_declarations` wrapper. Classes/records expose their members directly on the body.
+    const memberContainer = kind === "enum"
+      ? body.namedChildren.find((child) => child?.type === "enum_body_declarations")
+      : body;
+    for (const child of memberContainer?.namedChildren ?? []) {
       if (!child) continue;
       if (child.type === "block_comment" || child.type === "line_comment") {
         pendingDoc = pendingDoc ? `${pendingDoc}\n${child.text}` : child.text;
