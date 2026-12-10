@@ -249,6 +249,60 @@ describe("collectToolReachableFiles — tool-class DTOs ship with their ancestor
     ]);
   });
 
+  it("follows a field typed Outer.Inner in another file to the outer class and what the outer class reaches (row 39701)", async () => {
+    const files = {
+      "tools/Tool.java": `package tools;
+        import dto.Settings;
+        @ai.confiqure.Confiqure.Tool public class Tool {
+          @PostMapping("/read") public Settings read() { return null; }
+        }`,
+      "dto/Settings.java": `package dto;
+        public class Settings {
+          private Config.Method method = Config.Method.MARGIN;
+        }`,
+      "dto/Config.java": `package dto;
+        public class Config {
+          private Advanced advanced;
+          public enum Method { MARGIN, ROI }
+        }`,
+      "dto/Advanced.java": `package dto; public class Advanced { private Hours hours; }`,
+      "dto/Hours.java": `package dto; public class Hours { private String from; }`,
+      "dto/Unused.java": `package dto; public enum Unused { NO }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual([
+      "dto/Advanced.java",
+      "dto/Config.java",
+      "dto/Hours.java",
+      "dto/Settings.java",
+    ]);
+  });
+
+  it("keeps the nested-type and enum-field repairs together with the outer-class walk in one file (row 39701)", async () => {
+    const files = {
+      "Tool.java": `@ai.confiqure.Confiqure.Tool public class Tool {
+        @PostMapping("/read") public Result.Row read() { return null; }
+      }`,
+      "Result.java": `public class Result {
+        private Owner owner;
+        public static class Row { private Code code; private Kind kind; }
+        public static class Sibling { private Excluded value; }
+        public enum Kind {
+          BOOK;
+          private Role role;
+        }
+      }`,
+      "Owner.java": `public class Owner { private String name; }`,
+      "Code.java": `public class Code { private String value; }`,
+      "Role.java": `public enum Role { MAIN }`,
+      "Excluded.java": `public class Excluded { private String value; }`,
+    };
+    const parsed = await parseJavaFiles(new Map(Object.entries(files)));
+    const reach = collectToolReachableFiles(parsed, parsed.flatMap((p) => p.toolClasses));
+    expect([...reach].sort()).toEqual(["Code.java", "Owner.java", "Result.java", "Role.java"]);
+  });
+
   it("keeps same-named nested types scoped to their enclosing declaration", async () => {
     const files = {
       "Tool.java": `@ai.confiqure.Confiqure.Tool public class Tool {

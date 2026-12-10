@@ -1046,6 +1046,17 @@ function walkTypes(index: TypeIndex, start: TypeEntry[], reachable: Set<string>,
     visitedDeclarations.add(declarationKey);
     reachable.add(file.filePath);
     visitedClasses.push([...decl.enclosingTypes, decl.name].join("."));
+    // A file ships whole. A nested type reached by name (`Outer.Inner`) therefore brings its
+    // enclosing types too: their own fields are in the shipped file and must resolve (the 1.1.1
+    // behaviour, which walked `Outer`; row 39701). Siblings of the nested type are not walked.
+    if (decl.enclosingTypes.length > 0) {
+      for (const entry of index.byFile.get(file.filePath) ?? []) {
+        const path = [...entry.decl.enclosingTypes, entry.decl.name];
+        if (path.length <= decl.enclosingTypes.length && path.every((part, i) => decl.enclosingTypes[i] === part)) {
+          stack.push(entry);
+        }
+      }
+    }
     // Ancestors first (#140): a subclass inherits the base's fields, so the base source AND its
     // referenced types must ship. Walked for every kind (interfaces extend interfaces; records implement).
     const refs = [...decl.superTypes];
