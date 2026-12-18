@@ -124,6 +124,8 @@ export interface ParsedOperation {
   browser: boolean;
   /** `@Confiqure.Async` — the result is delivered later. */
   async: boolean;
+  /** `@Confiqure.WhatsappSignIn` (annotation 3.5) — the method that tells Confiqure who a WhatsApp user is. */
+  whatsappSignIn: boolean;
   /** The `@RequestBody` param type, else the first param type. */
   inputType: string | null;
   /** Method return type as written (generics kept). */
@@ -142,6 +144,8 @@ export interface ParsedToolClass {
   /** The class Javadoc = the FLOW the chat follows. */
   doc: string | null;
   operations: ParsedOperation[];
+  /** `@Confiqure.TemporaryUserChatTool` (annotation 3.5) — the tool class for a temporary WhatsApp user. */
+  temporaryUserChatTool: boolean;
   sourceFile: string;
 }
 
@@ -509,6 +513,7 @@ function extractToolClass(typeNode: SyntaxNode, doc: string | null, filePath: st
         path,
         browser: findConfiqureAnnotation(m, "Browser", imports) !== null,
         async: findConfiqureAnnotation(m, "Async", imports) !== null,
+        whatsappSignIn: findConfiqureAnnotation(m, "WhatsappSignIn", imports) !== null,
         inputType: extractInputType(m),
         returnType: m.childForFieldName("type")?.text ?? null,
         doc: pendingDoc,
@@ -516,7 +521,8 @@ function extractToolClass(typeNode: SyntaxNode, doc: string | null, filePath: st
     }
     pendingDoc = null;
   }
-  return { name, className, classUniqueId: filePath, doc, operations, sourceFile: filePath };
+  const temporaryUserChatTool = findConfiqureAnnotation(typeNode, "TemporaryUserChatTool", imports) !== null;
+  return { name, className, classUniqueId: filePath, doc, operations, temporaryUserChatTool, sourceFile: filePath };
 }
 
 function isPublic(method: SyntaxNode): boolean {

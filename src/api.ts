@@ -174,6 +174,8 @@ export interface ManifestOperation {
   path: string | null;
   browser: boolean;
   async: boolean;
+  /** `@Confiqure.WhatsappSignIn` (annotation 3.5). Sent only when true: an engine that does not know the member refuses the manifest. */
+  whatsappSignIn?: true;
   inputType: string | null;
   returnType: string | null;
   doc: string | null;
@@ -185,6 +187,8 @@ export interface ManifestToolClass {
   className: string;
   classUniqueId: string;
   doc: string | null;
+  /** `@Confiqure.TemporaryUserChatTool` (annotation 3.5). Sent only when true, as `whatsappSignIn` is. */
+  temporaryUserChatTool?: true;
   operations: ManifestOperation[];
 }
 

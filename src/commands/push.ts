@@ -396,12 +396,16 @@ export function buildManifest(
       className: tc.className,
       classUniqueId: tc.classUniqueId,
       doc: tc.doc,
+      // The two WhatsApp marks (annotation 3.5) are sent only when true: an engine that does not know a
+      // member refuses the whole manifest, so an unmarked class must push exactly as before.
+      ...(tc.temporaryUserChatTool ? { temporaryUserChatTool: true as const } : {}),
       operations: tc.operations.map((op) => ({
         name: op.name,
         httpMethod: op.httpMethod,
         path: op.path,
         browser: op.browser,
         async: op.async,
+        ...(op.whatsappSignIn ? { whatsappSignIn: true as const } : {}),
         inputType: op.inputType,
         returnType: op.returnType,
         doc: op.doc,

@@ -409,14 +409,34 @@ describe("tool classes (3.0)", () => {
     expect(ours.toolClasses[0].operations[0].async).toBe(true);
   });
 
+  it("reads @Confiqure.WhatsappSignIn on an operation and @Confiqure.TemporaryUserChatTool on a tool class; absent is false", async () => {
+    const marked = await parseOne("w/WhatsappTool.java", `package demo;
+    import ai.confiqure.Confiqure;
+    @Confiqure.Tool @Confiqure.TemporaryUserChatTool @RestController @RequestMapping("/w")
+    public class WhatsappTool {
+      @Confiqure.WhatsappSignIn @PostMapping("/sign-in") public Confiqure.WhatsappSignInResult signIn(@RequestBody Confiqure.WhatsappSignInRequest who) { return null; }
+      @PostMapping("/other") public Ack other(@RequestBody Q q) { return null; }
+    }`);
+    const tc = marked.toolClasses[0];
+    expect(tc.temporaryUserChatTool).toBe(true);
+    expect(tc.operations.map((o) => [o.name, o.whatsappSignIn])).toEqual([["signIn", true], ["other", false]]);
+    expect(tc.operations[0]).toMatchObject({ httpMethod: "POST", path: "/w/sign-in", inputType: "Confiqure.WhatsappSignInRequest", returnType: "Confiqure.WhatsappSignInResult", browser: false, async: false });
+
+    const plain = await parseOne("w/Plain.java", `package demo;
+    import ai.confiqure.Confiqure;
+    @Confiqure.Tool @RestController public class Plain { @PostMapping("/x") public Ack x(@RequestBody Q q) { return null; } }`);
+    expect(plain.toolClasses[0].temporaryUserChatTool).toBe(false);
+    expect(plain.toolClasses[0].operations[0].whatsappSignIn).toBe(false);
+  });
+
   it("a class without @Confiqure.Tool is not a tool class", async () => {
     const pf = await parseOne("d/C.java", `@RestController public class C { @PostMapping("/x") public Ack x() { return null; } }`);
     expect(pf.toolClasses).toEqual([]);
   });
 
   it("lint: a public operation with neither a mapping nor @Browser is an error", () => {
-    const errors = lintToolClasses([{ name: "T", className: "T", classUniqueId: "a/T.java", doc: "x", sourceFile: "a/T.java",
-      operations: [{ name: "orphan", httpMethod: null, path: null, browser: false, async: false, inputType: "Q", returnType: "R", doc: null }] }]);
+    const errors = lintToolClasses([{ name: "T", className: "T", classUniqueId: "a/T.java", doc: "x", temporaryUserChatTool: false, sourceFile: "a/T.java",
+      operations: [{ name: "orphan", httpMethod: null, mapping: null, path: null, browser: false, async: false, whatsappSignIn: false, inputType: "Q", returnType: "R", doc: null }] }]);
     expect(errors).toEqual(["a/T.java: operation `orphan` has no @PostMapping and is not @Confiqure.Browser — confiqure cannot call it."]);
   });
 });

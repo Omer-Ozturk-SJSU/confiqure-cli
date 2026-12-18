@@ -43,9 +43,10 @@ function fixtureScan(): ScanResult {
         className: "SupplierTool",
         classUniqueId: "src/controller/SupplierController.java",
         doc: null,
+        temporaryUserChatTool: false,
         sourceFile: "src/controller/SupplierController.java",
         operations: [
-          { name: "lookupPrice", httpMethod: "POST", path: "/api/price", browser: false, async: false, inputType: "ToolInput", returnType: "ToolOutput", doc: null },
+          { name: "lookupPrice", httpMethod: "POST", mapping: "PostMapping", path: "/api/price", browser: false, async: false, whatsappSignIn: false, inputType: "ToolInput", returnType: "ToolOutput", doc: null },
         ],
       },
     ],
@@ -90,6 +91,27 @@ describe("buildManifest (CLI 1.0 — tool classes ship with their DTOs)", () => 
     expect(manifest.files.map((f) => f.path)).toEqual(expect.arrayContaining(["src/ListingsTool.java", "src/TitleQuery.java", "src/Listing.java"]));
     expect(manifest.files.map((f) => f.path)).not.toContain("src/Unrelated.java");
     expect((manifest as unknown as Record<string, unknown>).tools).toBeUndefined();
+  });
+
+  it("the two WhatsApp marks ride the manifest only when true; an unmarked class or operation sends neither member", async () => {
+    const manifest = buildManifest(await scanFixture("fixtures/whatsapp-marks"));
+    const byName = new Map(manifest.toolClasses!.map((tc) => [tc.className, tc as unknown as Record<string, unknown>]));
+    const signInClass = byName.get("WhatsappTool")!;
+    const visitorClass = byName.get("VisitorTool")!;
+    expect(visitorClass.temporaryUserChatTool).toBe(true);
+    expect("temporaryUserChatTool" in signInClass).toBe(false);
+    const ops = (c: Record<string, unknown>) => c.operations as Record<string, unknown>[];
+    const signIn = ops(signInClass).find((o) => o.name === "signIn")!;
+    expect(signIn.whatsappSignIn).toBe(true);
+    expect(signIn).toMatchObject({ httpMethod: "POST", path: "/api/tools/whatsapp/sign-in", browser: false, async: false });
+    expect("whatsappSignIn" in ops(signInClass).find((o) => o.name === "plans")!).toBe(false);
+    expect("whatsappSignIn" in ops(visitorClass)[0]).toBe(false);
+
+    // A project without either mark sends exactly the members it sent before.
+    const before = buildManifest(await scanFixture("fixtures/three-zero"));
+    expect(Object.keys(before.toolClasses![0]).sort()).toEqual(["className", "classUniqueId", "doc", "name", "operations"]);
+    expect(Object.keys(before.toolClasses![0].operations[0]).sort())
+      .toEqual(["async", "browser", "doc", "httpMethod", "inputType", "name", "path", "returnType"]);
   });
 
   it("a tool class is a change of its own (TOOL_CLASS); an unchanged one ships nothing", async () => {
